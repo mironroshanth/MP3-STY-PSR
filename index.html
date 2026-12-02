@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MP3 → Yamaha STY (SFF1) Style Maker</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#faf9f6;--fg:#1f1d1a;--mut:#6b665e;--card:#fff;--ln:#ddd8cf;--ac:#b4501f;--acf:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161512;--fg:#ece8e0;--mut:#9b958a;--card:#1f1e1a;--ln:#38352f;--ac:#e0824d;--acf:#161512}}
+:root[data-theme="dark"]{--bg:#161512;--fg:#ece8e0;--mut:#9b958a;--card:#1f1e1a;--ln:#38352f;--ac:#e0824d;--acf:#161512}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}
+.sub{color:var(--mut);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:3px}
+input,select,button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:7px 9px;max-width:100%}
+input[type=number]{width:78px}input[type=text]{width:100%}
+button{cursor:pointer;background:var(--ac);color:var(--acf);border:0;font-weight:600;padding:9px 14px}
+button.g{background:var(--bg);color:var(--fg);border:1px solid var(--ln);font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+canvas{width:100%;height:80px;display:block;border-radius:8px;background:var(--bg);border:1px solid var(--ln)}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:4px 6px;text-align:left;white-space:nowrap}th{color:var(--mut);font-weight:500}
+pre{background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:10px;overflow-x:auto;font-size:12px;margin:8px 0 0}
+.note{font-size:13px;color:var(--mut)}#st{margin:10px 0 0;font-size:14px}
+</style></head><body><main>
+<h1>MP3 → Yamaha STY style maker</h1>
+<p class="sub">Pick a section of a song. Get an SFF1 <b>.sty</b> with a 4-beat Intro, Main A, Main B, Fills, Break and a 4-beat Ending — built for PSR-E453-class keyboards. Everything runs in your browser; your audio never leaves your device.</p>
+
+<div class="card"><h2>1 · Load song and choose the section</h2>
+<input type="file" id="f" accept="audio/mpeg,audio/*">
+<canvas id="cv" width="700" height="80"></canvas>
+<div class="row" style="margin-top:10px">
+<div><label>Start (s)</label><input type="number" id="start" value="0" step="0.1" min="0"></div>
+<div><label>End (s)</label><input type="number" id="end" value="16" step="0.1" min="0"></div>
+<div><label>Tempo (BPM)</label><input type="number" id="bpm" value="100" min="40" max="240"></div>
+<button class="g" id="det">Detect tempo</button><button class="g" id="pv">▶ Preview section</button></div>
+<p class="note">Set <b>Start</b> exactly on beat 1 of a bar (4/4). Up to 8 bars are used: Main A uses the section with a lighter pattern, Main B uses the same bars with a fuller band, pad and melody.</p></div>
+
+<div class="card"><h2>2 · Voices (8 style parts)</h2>
+<div class="tw"><table id="vt"><tr><th>Part</th><th>Preset</th><th>Bank MSB</th><th>Bank LSB</th><th>Program</th></tr></table></div>
+<p class="note">The PSR-E453’s 758 voices are each addressed by Bank MSB / LSB / Program. Type the numbers from Yamaha’s Data List for any voice, or load a CSV (<code>name,msb,lsb,program</code> per line) to fill every dropdown with your full voice list.</p>
+<input type="file" id="csv" accept=".csv,.txt"></div>
+
+<div class="card"><h2>3 · Create the style</h2>
+<div class="row"><div style="flex:1;min-width:200px"><label>Style name</label><input type="text" id="name" maxlength="20" value="MyStyle"></div>
+<button id="go">Build .sty</button></div>
+<div id="st"></div><pre id="pr" hidden></pre><p id="dl"></p></div>
+
+<p class="note">This is an approximation, not a perfect transcription: it extracts the groove (kick / snare / hi-hat, bass rhythm and notes, chord hits, melody) and re-expresses it as chord-following style patterns in C major, as Yamaha styles require. Always keep copyright in mind when using commercial recordings.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let mono=null,sr=0,dur=0,GM=[["Grand Piano",0,0,0],["Electric Piano",0,0,4],["Nylon Guitar",0,0,24],["Steel Guitar",0,0,25],["Clean Guitar",0,0,27],["Finger Bass",0,0,33],["Pick Bass",0,0,34],["Slap Bass",0,0,36],["Synth Bass",0,0,38],["Strings",0,0,48],["Choir Aahs",0,0,52],["Trumpet",0,0,56],["Brass Section",0,0,61],["Alto Sax",0,0,65],["Flute",0,0,73],["Square Lead",0,0,80],["Warm Pad",0,0,89],["Standard Kit 1",127,0,0],["Room Kit",127,0,8],["Rock Kit",127,0,16]];
+const PARTS=[{n:"Sub Rhythm",ch:8,v:[127,0,0],drum:1,ntr:1,ntt:0,hk:0,rtr:3},{n:"Rhythm",ch:9,v:[127,0,0],drum:1,ntr:1,ntt:0,hk:0,rtr:3},{n:"Bass",ch:10,v:[0,0,33],ntr:0,ntt:3,hk:5,rtr:2},{n:"Chord 1",ch:11,v:[0,0,25],ntr:1,ntt:2,hk:11,rtr:1},{n:"Chord 2",ch:12,v:[0,0,0],ntr:1,ntt:2,hk:11,rtr:1},{n:"Pad",ch:13,v:[0,0,48],ntr:1,ntt:2,hk:11,rtr:1},{n:"Phrase 1",ch:14,v:[0,0,61],ntr:0,ntt:1,hk:11,rtr:1},{n:"Phrase 2",ch:15,v:[0,0,73],ntr:0,ntt:1,hk:11,rtr:1}];
+function mkVoices(){const t=$('vt');[...t.rows].slice(1).forEach(r=>r.remove());PARTS.forEach((p,i)=>{const r=t.insertRow();r.insertCell().textContent=(p.ch+1)+" "+p.n;const s=document.createElement('select');GM.forEach((g,k)=>{const o=new Option(g[0],k);if(g[1]==p.v[0]&&g[2]==p.v[1]&&g[3]==p.v[2])o.selected=true;s.add(o)});r.insertCell().append(s);const ins=[0,1,2].map(j=>{const x=document.createElement('input');x.type='number';x.min=0;x.max=127;x.value=p.v[j];x.id='v'+i+j;r.insertCell().append(x);return x});s.onchange=()=>{const g=GM[s.value];ins.forEach((x,j)=>x.value=g[j+1])}})}
+mkVoices();
+$('csv').onchange=async e=>{const f=e.target.files[0];if(!f)return;const L=(await f.text()).split(/\r?\n/).map(l=>l.split(/[,;\t]/)).filter(a=>a.length>=4&&!isNaN(a[1]));if(L.length){GM=L.map(a=>[a[0].trim(),+a[1],+a[2],+a[3]]);const keep=PARTS.map((p,i)=>[0,1,2].map(j=>$('v'+i+j).value));mkVoices();keep.forEach((k,i)=>k.forEach((v,j)=>$('v'+i+j).value=v));$('st').textContent="Loaded "+GM.length+" voices into the dropdowns."}};
+const cv=$('cv'),cx=cv.getContext('2d');
+function draw(){const css=getComputedStyle(document.documentElement);cx.clearRect(0,0,700,80);if(!mono)return;const bg=css.getPropertyValue('--ln').trim(),ac=css.getPropertyValue('--ac').trim(),fg=css.getPropertyValue('--mut').trim();const n=mono.length,s=+$('start').value/dur*700,e=+$('end').value/dur*700;cx.fillStyle=bg;cx.globalAlpha=.35;cx.fillRect(s,0,Math.max(2,e-s),80);cx.globalAlpha=1;for(let x=0;x<700;x++){let m=0;const a=Math.floor(x/700*n),b=Math.floor((x+1)/700*n);for(let i=a;i<b;i+=Math.max(1,(b-a)>>6))m=Math.max(m,Math.abs(mono[i]));cx.fillStyle=(x>=s&&x<=e)?ac:fg;cx.fillRect(x,40-m*38,1,Math.max(1,m*76))}}
+['start','end'].forEach(i=>$(i).oninput=draw);
+$('f').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('st').textContent="Decoding…";try{const ac=new(window.AudioContext||window.webkitAudioContext)();const b=await ac.decodeAudioData(await f.arrayBuffer());sr=b.sampleRate;dur=b.duration;const a=b.getChannelData(0),c=b.numberOfChannels>1?b.getChannelData(1):a;mono=new Float32Array(a.length);for(let i=0;i<a.length;i++)mono[i]=(a[i]+c[i])/2;$('end').value=Math.min(dur,16).toFixed(1);$('name').value=f.name.replace(/\.[^.]+$/,'').replace(/[^\w ]/g,'').slice(0,20)||'MyStyle';draw();$('st').textContent="Loaded "+dur.toFixed(1)+" s. Choose your section.";ac.close()}catch(err){$('st').textContent="Could not decode that file."}};
+$('pv').onclick=()=>{if(!mono)return;const ac=new AudioContext(),s=+$('start').value,e=+$('end').value;const b=ac.createBuffer(1,Math.floor((e-s)*sr),sr);b.getChannelData(0).set(mono.subarray(Math.floor(s*sr),Math.floor(e*sr)));const n=ac.createBufferSource();n.buffer=b;n.connect(ac.destination);n.start();n.onended=()=>ac.close()};
+/* ---------- DSP ---------- */
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}for(let l=2;l<=n;l<<=1){const a=-2*Math.PI/l,wr=Math.cos(a),wi=Math.sin(a),h=l>>1;for(let i=0;i<n;i+=l){let cr=1,ci=0;for(let k=0;k<h;k++){const u=i+k,v=u+h,tr=re[v]*cr-im[v]*ci,ti=re[v]*ci+im[v]*cr;re[v]=re[u]-tr;im[v]=im[u]-ti;re[u]+=tr;im[u]+=ti;const q=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=q}}}}
+const N=2048,H=512,win=Float32Array.from({length:N},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/N));
+function frames(s0,s1){const F=[],re=new Float32Array(N),im=new Float32Array(N),M=new Float32Array(N/2),bin=f=>Math.round(f*N/sr);let pv=[0,0,0,0];const sum=(a,b)=>{let t=0;for(let k=bin(a);k<=bin(b);k++)t+=M[k];return t};
+for(let p=Math.floor(s0*sr),i=0;p+N<Math.min(mono.length,s1*sr);p+=H,i++){for(let k=0;k<N;k++){re[k]=mono[p+k]*win[k];im[k]=0}fft(re,im);for(let k=0;k<N/2;k++)M[k]=Math.hypot(re[k],im[k]);
+const cur=[sum(40,150),sum(1800,5000),sum(7000,15000),sum(250,2500)],fl=cur.map((c,j)=>i?Math.max(0,c-pv[j]):0);pv=cur;
+const ch=new Float32Array(12);for(let k=bin(80);k<=bin(2000);k++){const m=Math.round(12*Math.log2(k*sr/N/440)+69);ch[((m%12)+12)%12]+=M[k]}
+const pk=(a,b)=>{let mx=0,bk=0,tot=0;for(let k=bin(a);k<=bin(b);k++){tot+=M[k];if(M[k]>mx){mx=M[k];bk=k}}const n=bin(b)-bin(a)+1,m=Math.round(12*Math.log2(bk*sr/N/440)+69);return{pc:((m%12)+12)%12,q:mx/(tot/n+1e-9)}};
+F.push({t:(p-s0*sr+N/2)/sr,fl,ch,b:pk(40,250),m:pk(300,1500)})}return F}
+function analyze(s0,s1,bpm){const F=frames(s0,s1),sd=60/bpm/4,ns=Math.floor((s1-s0)/sd),bars=Math.max(1,Math.min(8,Math.floor(ns/16))),T=bars*16;
+const raw=[];for(let j=0;j<T;j++){const w=F.filter(f=>f.t>=j*sd-.03&&f.t<(j+1)*sd-.03);const mx=i=>w.reduce((a,f)=>Math.max(a,f.fl[i]),0);const bb=w.reduce((a,f)=>f.b.q>a.q?f.b:a,{q:0,pc:0}),mm=w.reduce((a,f)=>f.m.q>a.q?f.m:a,{q:0,pc:0});raw.push({k:mx(0),n:mx(1),h:mx(2),c:mx(3),bq:bb.q,bp:bb.pc,mq:mm.q,mp:mm.pc})}
+const nm=key=>{const v=raw.map(r=>r[key]).sort((a,b)=>a-b),p=v[Math.floor(v.length*.95)]||1;raw.forEach(r=>r[key]=Math.min(1,r[key]/(p||1)))};['k','n','h','c'].forEach(nm);
+const roots=[];for(let b=0;b<T/4;b++){const c=new Float32Array(12);F.filter(f=>f.t>=b*4*sd&&f.t<(b+1)*4*sd).forEach(f=>f.ch.forEach((v,i)=>c[i]+=v));const tot=c.reduce((a,b)=>a+b,0)+1e-9;let best=-9,r0=0;for(let r=0;r<12;r++)for(const m of[0,1]){const sc=(c[r]*1.1+c[(r+(m?3:4))%12]+c[(r+7)%12])/tot-(m?.02:0);if(sc>best){best=sc;r0=r}}roots.push(r0)}
+const D=raw.map((r,j)=>{const rt=roots[j>>2],d=(x)=>(x-rt+12)%12;return{k:r.k,n:r.n,h:r.h,c:r.c,bd:r.bq>=3?d(r.bp):-1,md:r.mq>=3.5?d(r.mp):-1}});return{D,bars}}
+$('det').onclick=()=>{if(!mono)return;const s=+$('start').value,e=Math.min(+$('end').value,s+30),F=frames(s,e),hop=H/sr,env=F.map(f=>f.fl[0]+f.fl[1]+f.fl[2]);let best=0,bb=100;for(let b=70;b<=180;b++){const lag=Math.round(60/b/hop);let a=0;for(let i=0;i+lag<env.length;i++)a+=env[i]*env[i+lag];const lag2=lag*2;let a2=0;for(let i=0;i+lag2<env.length;i++)a2+=env[i]*env[i+lag2];const sc=(a+a2*.5)*(1-Math.abs(b-110)/400);if(sc>best){best=sc;bb=b}}$('bpm').value=bb;$('st').textContent="Estimated tempo ≈ "+bb+" BPM (check by ear; adjust if it’s half or double)."};
+/* ---------- style building ---------- */
+const MD=[0,2,2,4,4,7,7,7,9,9,11,11];
+const TH={A:{k:.45,n:.5,h:.6,c:.6},B:{k:.3,n:.35,h:.3,c:.4}};
+function pat(D,b,v){const th=TH[v],S=D.slice(b*16,b*16+16),o=[],B=v=='B',cl=x=>Math.min(127,x|0);
+const bh=[],ch=[],ph=[];
+S.forEach((x,i)=>{if(x.k>th.k)o.push({i,d:1,c:9,n:36,v:cl(75+x.k*45)});if(x.n>th.n)o.push({i,d:1,c:9,n:38,v:cl(70+x.n*50)});if(x.h>th.h&&(B||i%2==0))o.push({i,d:1,c:8,n:(B&&x.h>.92)?46:42,v:cl(45+x.h*40)});
+if(x.bd>=0&&(x.k>th.k||(i>0&&S[i-1].bd!=x.bd)||i==0))bh.push(i);if(x.c>th.c)ch.push(i);if(B&&x.md>=0&&(i==0||S[i-1].md!=x.md))ph.push(i)});
+const seq=(h,fn)=>h.forEach((i,k)=>{const nx=h[k+1]!==undefined?h[k+1]:16;fn(i,Math.max(1,Math.min(nx-i,8)))});
+seq(bh,(i,d)=>o.push({i,d,c:10,n:36+MD[S[i].bd],v:100}));
+seq(ch,(i,d)=>{d=Math.min(d,2);[60,64,67].forEach(n=>o.push({i,d,c:11,n,v:cl(60+S[i].c*35)}))});
+if(B){[55,60,64].forEach(n=>o.push({i:0,d:16,c:13,n,v:55}));seq(ph,(i,d)=>o.push({i,d,c:14,n:72+MD[S[i].md],v:85}))}
+return o}
+function keepDrums(o){return o.filter(e=>e.c<10)}
+function fill(D,b,v){const o=keepDrums(pat(D,b,v)).filter(e=>e.i<12);for(let i=12;i<16;i++)o.push({i,d:1,c:9,n:38,v:70+(i-12)*15});o.push({i:0,d:1,c:8,n:49,v:100});return o}
+function ending(D){const o=pat(D,0,'A').filter(e=>e.i<8&&e.d+e.i<=8);[60,64,67].forEach(n=>o.push({i:8,d:8,c:11,n,v:100}));o.push({i:8,d:8,c:10,n:36,v:105},{i:8,d:1,c:9,n:36,v:120},{i:8,d:8,c:8,n:49,v:110});return o}
+function brk(){return[{i:0,d:1,c:9,n:36,v:110},{i:0,d:4,c:8,n:49,v:105}]}
+const vq=n=>{const r=[n&127];while(n>>=7)r.unshift((n&127)|128);return r},asc=s=>[...s].map(c=>c.charCodeAt(0)&127),W=(a,n,v)=>{for(let i=n-1;i>=0;i--)a.push((v>>(i*8))&255)};
+function build(D,bars,bpm,name){const PPQ=480,ST=120,BAR=1920,ev=[],add=(t,o,...b)=>ev.push({t,o,b}),meta=(t,ty,s)=>{const a=asc(s);add(t,0,255,ty,...vq(a.length),...a)},sx=(t,a)=>add(t,0,240,...vq(a.length),...a);
+add(0,0,255,88,4,4,2,24,8);const us=Math.round(6e7/bpm);add(0,0,255,81,3,us>>16&255,us>>8&255,us&255);meta(0,6,"SFF1");meta(0,3,name);sx(0,[0x43,0x76,0x1A,0x10,0,1,1,1,0,1,0,0,0xF7]);meta(0,6,"SInt");sx(0,[0x7E,0x7F,9,1,0xF7]);
+PARTS.forEach((p,i)=>{const c=p.ch,v=[0,1,2].map(j=>Math.max(0,Math.min(127,+$('v'+i+j).value||0)));add(0,0,176+c,7,p.drum?100:95);add(0,0,176+c,10,64);add(0,0,176+c,91,40);add(0,0,176+c,93,p.drum?0:15);add(0,0,176+c,0,v[0]);add(0,0,176+c,32,v[1]);add(0,0,192+c,v[2])});
+const secs=[["Intro A",1,()=>pat(D,0,'A')],["Main A",bars,b=>pat(D,b,'A')],["Fill In AA",1,()=>fill(D,bars-1,'A')],["Main B",bars,b=>pat(D,b,'B')],["Fill In BB",1,()=>fill(D,bars-1,'B')],["Fill In BA",1,brk],["Ending A",1,()=>ending(D)]];
+let t=BAR;const names=[];secs.forEach(([nm,nb,fn])=>{names.push(nm);meta(t,6,nm);for(let b=0;b<nb;b++)fn(b).forEach(e=>{const s=t+b*BAR+e.i*ST,l=Math.max(ST-10,e.d*ST-10);add(s,2,144+e.c,e.n,e.v);add(s+l,1,128+e.c,e.n,0)});t+=nb*BAR});
+ev.sort((a,b)=>a.t-b.t||a.o-b.o);const tr=[];let lt=0;ev.forEach(e=>{tr.push(...vq(e.t-lt),...e.b);lt=e.t});tr.push(...vq(t-lt),255,47,0);
+const out=[...asc("MThd")];W(out,4,6);W(out,2,0);W(out,2,1);W(out,2,PPQ);out.push(...asc("MTrk"));W(out,4,tr.length);out.push(...tr);
+const seg=[],sd=asc(names.join(','));seg.push(...asc("Sdec"));W(seg,4,sd.length);seg.push(...sd);
+PARTS.forEach(p=>{const d=[p.ch,...asc(p.n.replace(/ /g,'').slice(0,8).padEnd(8,' ')),p.ch,1,0x0F,0xFF,p.drum?7:3,255,255,255,255,0,2,p.ntr,p.ntt,p.hk,0,127,p.rtr,0];seg.push(...asc("Ctab"));W(seg,4,d.length);seg.push(...d)});
+const cs=[...asc("CSEG")];W(cs,4,seg.length);cs.push(...seg);out.push(...asc("CASM"));W(out,4,cs.length);out.push(...cs);return new Uint8Array(out)}
+$('go').onclick=()=>{if(!mono){$('st').textContent="Load an MP3 first.";return}const s=+$('start').value,e=+$('end').value,bpm=+$('bpm').value;if(!(e>s+1)){$('st').textContent="Choose a section of at least a couple of seconds.";return}
+$('st').textContent="Analysing…";setTimeout(()=>{try{const{D,bars}=analyze(s,e,bpm);const name=($('name').value||'MyStyle').slice(0,20),u8=build(D,bars,bpm,name),url=URL.createObjectURL(new Blob([u8],{type:'application/octet-stream'})),fn=name.replace(/[^\w-]+/g,'_')+'.sty';
+const g=(n,lab)=>{let l=lab.padEnd(3)+' ';for(let b=0;b<Math.min(bars,2);b++){for(let i=0;i<16;i++){const x=D[b*16+i];l+=({k:x.k>TH.B.k,s:x.n>TH.B.n,h:x.h>TH.B.h})[n]?'x':'·';if(i%4==3)l+=' '}l+='| '}return l};
+$('pr').hidden=false;$('pr').textContent="Detected groove (first 2 bars, 16th steps)\n"+g('h','HH')+"\n"+g('s','SN')+"\n"+g('k','KD');
+$('dl').innerHTML='<a href="'+url+'" download="'+fn+'"><button type="button">⬇ Download '+fn+'</button></a>';$('st').textContent=bars+" bar(s) at "+bpm+" BPM → Intro A (4 beats), Main A, Fill AA, Main B, Fill BB, Break, Ending A. "+(u8.length/1024).toFixed(1)+" KB."}catch(err){$('st').textContent="Something went wrong: "+err.message}},30)};
+</script></body></html>
